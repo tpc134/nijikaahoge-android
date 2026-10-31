@@ -19,7 +19,7 @@ renderer and audio in **Kotlin**, swaps physics to **jBox2D 2.2.1.1**, and draws
 
 | | |
 | --- | --- |
-| Version | 1.2 (versionCode 3) |
+| Version | 1.3 (versionCode 4) |
 | Package | `com.ruich97.nijikaahoge` |
 | Minimum OS | Android 5.0 / API 21 |
 | compile / target SDK | 35 / 35 |
@@ -31,10 +31,10 @@ renderer and audio in **Kotlin**, swaps physics to **jBox2D 2.2.1.1**, and draws
 ## Gameplay
 
 Pull the ahoge out of Nijika's head and let them fall into the bag to collect them. Feeding a bag to
-Ryo or Kita triggers different reactions, and a full gold bag summons Niji (Bocchi's little sister)
-to celebrate.
-Reaching **10 / 50 / 100 / 500 / 1000 / 5000** points fires a milestone easter egg, and Seika flies in
-from four directions. The launch orientation follows the device default; after 1.5 s the view rotates
+Ryo or Kita triggers different reactions, and collecting 10 of Bocchi's ahoges fires the big easter
+egg — Niji (Bocchi's little sister) shows up to celebrate.
+Reaching **10 / 50 / 100 / 500 / 1000 / 5000** points fires the small easter egg — the milestone
+cameo — and Seika flies in from four directions. The launch orientation follows the device default; after 1.5 s the view rotates
 freely with the sensor. Both portrait and landscape work.
 
 ## Download and install
@@ -44,21 +44,19 @@ contains no APK).
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| `app-release_v1.2.apk` | 2.36 MB | release, signed — use this one |
-| `app-debug.apk` | 2.62 MB | debug, supports ADB debug commands, not recommended for daily use |
+| `app-release_v1.3.apk` | 2.36 MB | release, signed — use this one |
 
 SHA-256:
 
 ```
-app-release_v1.2.apk  d56b8c45f76dc833ea5033660166ff50be6463a3699eef4331863a9f17d54bc6
-app-debug.apk         e77a0794578e3bf473352cc5f6a706d87e68e6fa1bb5a1369daa8f41cfb42f40
+app-release_v1.3.apk  faaff65df57220cde715e99554fb933a181e9f73d4d7e441b87f953e04c5fe7b
 ```
 
 Rebuilding changes the APK contents, so the checksums must be recomputed.
 
 - Requires **Android 5.0 / API 21 or later** with **OpenGL ES 2.0**. There are no ABI-specific native
   libraries, so a single APK covers both armeabi-v7a and arm64-v8a.
-- Package `com.ruich97.nijikaahoge`, version 1.2 (versionCode 3), targetSdk 35. The package name
+- Package `com.ruich97.nijikaahoge`, version 1.3 (versionCode 4), targetSdk 35. The package name
   differs from the older `com.nijika.ahoge`, so this build **cannot be installed over the older
   release** — the two coexist as separate apps.
 - The APK is signed with the Android **debug keystore** (`~/.android/debug.keystore`, certificate DN
@@ -173,7 +171,8 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
 - Finger input gets roughly **12 dp of tolerance** around the pullable ahoge polygon (capped at 96
   logical pixels). Directly hit bags and debris still take priority; mouse and stylus keep exact hit
   testing.
-- Haptics: **9 ms** on grab / bag-collect, **55 ms** on a score milestone. API 31+ uses
+- Haptics: **9 ms** on grab / bag-collect, **55 ms** on a score milestone, and **55 ms** twice on the
+  big easter egg (entrance + fireworks). API 31+ uses
   `VibratorManager`; devices without a vibrator are silently skipped.
 
 ## Known limitations

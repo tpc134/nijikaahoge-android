@@ -19,7 +19,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | 1.2（versionCode 3） |
+| 版本 | 1.3（versionCode 4） |
 | 包名 | `com.ruich97.nijikaahoge` |
 | 最低系统 | Android 5.0 / API 21 |
 | 编译 / 目标 SDK | 35 / 35 |
@@ -30,8 +30,8 @@
 
 ## 玩法
 
-拔下虹夏头顶的呆毛，让它们落进袋子里收集；把袋子喂给凉或喜多会触发不同反应，满金袋会引出二里（波奇的妹妹）庆祝。
-分数到达 **10 / 50 / 100 / 500 / 1000 / 5000** 时触发里程碑彩蛋，星歌从四个方向入场。
+拔下虹夏头顶的呆毛，让它们落进袋子里收集；把袋子喂给凉或喜多会触发不同反应，集齐波奇的 10 根呆毛即可触发大隐藏——二里（波奇的妹妹）会出来庆祝。
+分数到达 **10 / 50 / 100 / 500 / 1000 / 5000** 时触发里程碑彩蛋（小隐藏），星歌从四个方向入场。
 开屏跟随设备默认方向，1.5 秒后按传感器自由旋转，横竖屏均可用。
 
 ## 下载与安装
@@ -40,21 +40,19 @@
 
 | 产物 | 体积 | 说明 |
 | --- | ---: | --- |
-| `app-release_v1.2.apk` | 2.36 MB | release，已签名，安装用 |
-| `app-debug.apk` | 2.62 MB | debug，支持 ADB 调试指令，不推荐日常使用 |
+| `app-release_v1.3.apk` | 2.36 MB | release，已签名，安装用 |
 
 校验值（SHA-256）：
 
 ```
-app-release_v1.2.apk  d56b8c45f76dc833ea5033660166ff50be6463a3699eef4331863a9f17d54bc6
-app-debug.apk         e77a0794578e3bf473352cc5f6a706d87e68e6fa1bb5a1369daa8f41cfb42f40
+app-release_v1.3.apk  faaff65df57220cde715e99554fb933a181e9f73d4d7e441b87f953e04c5fe7b
 ```
 
 重新构建后 APK 内容会变化，需重新计算校验值。
 
 - 需要 **Android 5.0 / API 21 及以上**、支持 **OpenGL ES 2.0** 的设备。
   没有 ABI 专用原生库，armeabi-v7a 与 arm64-v8a 通用同一份 APK。
-- 包名 `com.ruich97.nijikaahoge`，版本 1.2（versionCode 3），targetSdk 35。
+- 包名 `com.ruich97.nijikaahoge`，版本 1.3（versionCode 4），targetSdk 35。
   包名与旧版 `com.nijika.ahoge` 不同，因此**无法覆盖安装旧版**，会作为新应用并存。
 - 本 APK 使用 Android **调试密钥库**（`~/.android/debug.keystore`，证书 DN `C=US, O=Android, CN=Android Debug`，
   证书 SHA-256 `935262ff0e7873606d8e311646907cc83ae43249b08f762b966114b82ef3830c`）签名。
@@ -153,7 +151,7 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
   粒子恢复原版分层（凉 / 喜多为第 3 层，二里 / 星歌为第 5 层）。
 - 手指触屏在头顶待拔呆毛的多边形边缘增加约 **12dp 容错**（上限 96 逻辑像素），
   直接命中的袋子与残骸仍优先，鼠标与手写笔保持精确判定。
-- 振动：抓住 / 收进袋子 **9ms** 短振，分数里程碑 **55ms** 长振；API 31+ 走 `VibratorManager`，
+- 振动：抓住 / 收进袋子 **9ms** 短振，分数里程碑 **55ms** 长振，大隐藏入场与烟花各 **55ms**；API 31+ 走 `VibratorManager`，
   无马达设备静默跳过。
 
 ## 已知限制

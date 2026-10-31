@@ -68,6 +68,11 @@ class Logic(val w: World) {
                     ryo()?.let { w.tweens.to(it, 1740f, 0.5f, 15) }
                     kita()?.let { w.tweens.to(it, 1740f, 0.5f, 15) }
                 }
+                "feedmax" -> { // force the golden-bag celebration: feedmax=ryo|kita
+                    val bagObj = b ?: continue
+                    if (v == "ryo") ryo()?.let { feedRyoGoldenMax(bagObj, it) }
+                    else kita()?.let { feedKitaGoldenMax(bagObj, it) }
+                }
                 "s9timer" -> sprite9TimerS = v.toFloatOrNull() ?: continue
                 "s9dir" -> {
                     val direction = v.toIntOrNull() ?: continue
@@ -504,6 +509,7 @@ class Logic(val w: World) {
 
     private fun feedRyoGoldenMax(b: Obj, r: Obj) {
         bocchi()?.setAnim("1", true)
+        w.vib.reward()
         r.setFrame(5)
         b.ivars["N"] = 0.0
         w.spawnParticles("粒子13", r, 3)
@@ -516,6 +522,7 @@ class Logic(val w: World) {
             Scheduler.WaitTweens(s7 ?: b, w.tweens),
             Scheduler.Act {
                 s7?.setFrame(1)
+                w.vib.reward()
                 w.snd.play("7", false, -15f, w.rand(-50f, 50f))
                 if (s7 != null) {
                     for (pn in listOf("粒子7", "粒子12", "粒子11", "粒子9", "粒子10", "粒子8"))
@@ -552,6 +559,7 @@ class Logic(val w: World) {
     private fun feedKitaGoldenMax(b: Obj, k: Obj) {
         val s7 = bocchi()
         s7?.setAnim("1", true)
+        w.vib.reward()
         s7?.setFrame(0)
         k.setFrame(3)
         b.ivars["N"] = 0.0
@@ -564,6 +572,7 @@ class Logic(val w: World) {
             Scheduler.WaitTweens(s7 ?: b, w.tweens),
             Scheduler.Act {
                 s7?.setFrame(1)
+                w.vib.reward()
                 w.snd.play("7", false, -15f, w.rand(-50f, 50f))
                 if (s7 != null) {
                     for (pn in listOf("粒子7", "粒子12", "粒子11", "粒子9", "粒子10", "粒子8"))
