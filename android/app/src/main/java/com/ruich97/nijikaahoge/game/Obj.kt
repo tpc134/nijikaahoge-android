@@ -328,12 +328,57 @@ class Obj(
     }
 }
 
-/** Vertical sine (C3 Sine behavior, movement=1) */
-class SineState(val period: Float, val magnitude: Float) {
-    var t = 0f
+/**
+ * C3 Sine behavior (horizontal/vertical movements). Period, magnitude and
+ * phase are resolved once at spawn (the original rolls its randoms a single
+ * time in the constructor, not per cycle). Like the original, the base
+ * position tracks external motion: if something else (tween, physics) moved
+ * the object since last tick, the sine center follows that delta instead of
+ * snapping back.
+ */
+class SineState(
+    val movement: Int, val wave: Int,
+    val period: Float, val magnitude: Float, phase0: Float
+) {
+    private var phase = phase0
+    private var lastKnown = Float.NaN
+
+    private fun waveFn(x: Float): Float {
+        val pi2 = (Math.PI * 2).toFloat()
+        val xm = x % pi2
+        return when (wave) {
+            1 -> { // triangle
+                val hpi = (Math.PI / 2).toFloat()
+                val h3pi = (3 * Math.PI / 2).toFloat()
+                when {
+                    xm <= hpi -> xm / hpi
+                    xm <= h3pi -> 1f - 2f * (xm - hpi) / Math.PI.toFloat()
+                    else -> (xm - h3pi) / hpi - 1f
+                }
+            }
+            2 -> 2f * xm / pi2 - 1f          // sawtooth
+            3 -> -2f * xm / pi2 + 1f         // reverse sawtooth
+            4 -> if (xm < Math.PI) -1f else 1f // square
+            else -> sin(xm).toFloat()        // sine
+        }
+    }
+
     fun tick(dt: Float, obj: Obj) {
-        t += dt
-        val phase = (t / period) * (Math.PI * 2)
-        obj.y = obj.sineBaseY + sin(phase).toFloat() * magnitude
+        if (period != 0f) {
+            val pi2 = (Math.PI * 2).toFloat()
+            phase = (phase + dt / period * pi2) % pi2
+        }
+        when (movement) {
+            0 -> { // horizontal
+                if (!lastKnown.isNaN() && obj.x != lastKnown) obj.sineBaseX += obj.x - lastKnown
+                obj.x = obj.sineBaseX + waveFn(phase) * magnitude
+                lastKnown = obj.x
+            }
+            else -> { // vertical
+                if (!lastKnown.isNaN() && obj.y != lastKnown) obj.sineBaseY += obj.y - lastKnown
+                obj.y = obj.sineBaseY + waveFn(phase) * magnitude
+                lastKnown = obj.y
+            }
+        }
     }
 }

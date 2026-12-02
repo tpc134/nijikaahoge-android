@@ -24,8 +24,9 @@ class Snd(private val am: AssetManager) {
     // concurrent set semantics back to API 1, so minSdk can stay at 21.
     private val ready: MutableSet<Int> = java.util.Collections.newSetFromMap(
         java.util.concurrent.ConcurrentHashMap<Int, Boolean>())
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val handler = FxThread.handler
     @Volatile private var released = false
+    @Volatile var enabled = true
 
     /** A play() that arrived while its clip was still decoding. */
     private class Pending(val name: String, val loop: Boolean, val volDb: Float, val pan: Float)
@@ -71,8 +72,12 @@ class Snd(private val am: AssetManager) {
      * picture move before the sound arrives. The remaining clips are decoded on
      * first use — see [play] and [playLoaded].
      */
-    fun preloadSmallest(names: List<String>, count: Int = 4, extraIds: Set<String> = emptySet()) {
+    fun registerMedia(names: List<String>) {
         for (n in names) fileNameById[n.substringBeforeLast('.')] = n
+    }
+
+    fun preloadSmallest(names: List<String>, count: Int = 4, extraIds: Set<String> = emptySet()) {
+        registerMedia(names)
         val bySize = names.sortedBy { n ->
             try {
                 am.openFd("media/$n").use { it.length }
@@ -99,10 +104,47 @@ class Snd(private val am: AssetManager) {
         }
     }
 
+    /**
+     * Queue every registered clip on the low priority prewarm thread: [first]
+     * ids in the given order, then the rest smallest-first. SoundPool decodes
+     * one clip at a time on its own thread, so spacing the loads keeps that
+     * decoder from bursting while the player is already interacting.
+     */
+    fun preloadAllInBackground(first: List<String>, initialDelayMs: Long = 1500L,
+                               spacingMs: Long = 350L, longSpacingMs: Long = 1200L) {
+        prewarmExecutor.execute {
+            try {
+                Thread.sleep(initialDelayMs)
+                val rest = fileNameById.keys.filter { it !in first }.sortedBy { id ->
+                    try { am.openFd("media/${fileNameById[id]}").use { it.length } }
+                    catch (e: Exception) { Long.MAX_VALUE }
+                }
+                for (id in first + rest) {
+                    if (released) return@execute
+                    val file = fileNameById[id] ?: continue
+                    if (!requested.contains(file)) {
+                        loadOne(file)
+                        Thread.sleep(if (id in first) spacingMs else longSpacingMs)
+                    }
+                }
+                // Prime the AudioTrack stream pipeline with an inaudible play
+                // (-80 dB); the first audible sound then skips stream creation.
+                val warm = first.firstOrNull()
+                if (!released && warm != null) handler.post { playNow(warm, false, -80f, 0f) }
+            } catch (t: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
     /** play("3", loop=false, volDb=-5, pan=-30..30) — pan -100..100 */
     fun play(name: String, loop: Boolean = false, volDb: Float = 0f, pan: Float = 0f) {
-        // Decode on first use. The long cues (5-6 s each) are only reachable
-        // after a lot of collecting, so paying for them at launch is wasted.
+        if (!enabled || released) return
+        handler.post { playNow(name, loop, volDb, pan) }
+    }
+
+    private fun playNow(name: String, loop: Boolean, volDb: Float, pan: Float) {
+        // Decode on first use if the background prewarm has not reached it.
         if (ids[name] == null) fileNameById[name]?.let {
             android.util.Log.i("Ahoge", "sound on demand: $it")
             loadOne(it)
@@ -137,6 +179,16 @@ class Snd(private val am: AssetManager) {
         if (released) return
         released = true
         handler.removeCallbacksAndMessages(null)
-        pool.release()
+        // release on the fx thread so it cannot race a play() already running there
+        handler.post { pool.release() }
+    }
+
+    private companion object {
+        val prewarmExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "AhogeSoundPrewarm").apply {
+                priority = Thread.MIN_PRIORITY
+                isDaemon = true
+            }
+        }
     }
 }

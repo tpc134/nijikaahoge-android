@@ -6,7 +6,6 @@ import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import android.app.ActivityManager
 import android.content.pm.PackageManager
-import com.ruich97.nijikaahoge.game.Game
 
 @SuppressLint("ViewConstructor")
 class GameView(context: Context) : GLSurfaceView(context) {
@@ -16,13 +15,49 @@ class GameView(context: Context) : GLSurfaceView(context) {
     /** pointer id that owns the active drag; -1 = none */
     private var dragPointerId = -1
 
+    private companion object {
+        const val TOUCH_DOWN = 0
+        const val TOUCH_MOVE = 1
+        const val TOUCH_UP = 2
+        const val TOUCH_POOL_LIMIT = 16
+    }
+
+    private val touchEventPool = ArrayList<TouchEvent>()
+
+    private inner class TouchEvent : Runnable {
+        var kind = TOUCH_UP
+        var x = 0f
+        var y = 0f
+        var radius = 0f
+
+        override fun run() {
+            val g = renderer.game
+            when (kind) {
+                TOUCH_DOWN -> g?.touchDown(x, y, radius)
+                TOUCH_MOVE -> g?.touchMove(x, y)
+                else -> g?.touchUp(x, y)
+            }
+            synchronized(touchEventPool) {
+                if (touchEventPool.size < TOUCH_POOL_LIMIT) touchEventPool.add(this)
+            }
+        }
+    }
+
+    private fun postTouch(kind: Int, x: Float, y: Float, radius: Float = 0f) {
+        val ev = synchronized(touchEventPool) {
+            if (touchEventPool.isEmpty()) null else touchEventPool.removeAt(touchEventPool.size - 1)
+        } ?: TouchEvent()
+        ev.kind = kind; ev.x = x; ev.y = y; ev.radius = radius
+        queueEvent(ev)
+    }
+
     /**
      * True on watches, low-RAM devices, MSM8909 (Snapdragon 210) and small
-     * square screens. It now only selects the compact UI layout: the 30 fps
-     * Choreographer pacing was removed because on-device testing on Snapdragon
-     * 210 and Wear 4 Gen 1 showed no thermal benefit, while the lower frame
-     * rate did make dragging feel less responsive. Long frames are absorbed by
-     * the dt clamp in GameRenderer instead.
+     * square screens. It selects the compact UI and memory-saving asset/audio
+     * loading paths. The 30 fps Choreographer pacing was removed because
+     * on-device testing on Snapdragon 210 and Wear 4 Gen 1 showed no thermal
+     * benefit, while the lower frame rate did make dragging feel less
+     * responsive. Long frames are absorbed by the dt clamp in GameRenderer.
      */
     val lowEndProfile = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH) ||
         (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice ||
@@ -35,7 +70,7 @@ class GameView(context: Context) : GLSurfaceView(context) {
         // never uses; dropping depth and stencil saves the bandwidth of
         // allocating and clearing it on every frame.
         setEGLConfigChooser(8, 8, 8, 8, 0, 0)
-        renderer = GameRenderer(context)
+        renderer = GameRenderer(context, lowEndProfile)
         setRenderer(renderer)
         renderMode = RENDERMODE_CONTINUOUSLY
         preserveEGLContextOnPause = true
@@ -44,7 +79,7 @@ class GameView(context: Context) : GLSurfaceView(context) {
 
     override fun onPause() {
         dragPointerId = -1
-        queueEvent { renderer.game?.touchUp(0f, 0f) }
+        postTouch(TOUCH_UP, 0f, 0f)
         super.onPause()
     }
 
@@ -52,40 +87,41 @@ class GameView(context: Context) : GLSurfaceView(context) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 dragPointerId = e.getPointerId(0)
-                val (lx, ly) = renderer.toLogical(e.x, e.y)
+                val lx = renderer.logicalX(e.x)
+                val ly = renderer.logicalY(e.y)
                 val radius = fingerRadius(e, 0)
-                queueEvent { renderer.game?.touchDown(lx, ly, radius) }
+                postTouch(TOUCH_DOWN, lx, ly, radius)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 // secondary pointers ignored while a drag is active
                 if (dragPointerId == -1) {
                     dragPointerId = e.getPointerId(e.actionIndex)
-                    val (lx, ly) = renderer.toLogical(
-                        e.getX(e.actionIndex), e.getY(e.actionIndex))
+                    val lx = renderer.logicalX(e.getX(e.actionIndex))
+                    val ly = renderer.logicalY(e.getY(e.actionIndex))
                     val radius = fingerRadius(e, e.actionIndex)
-                    queueEvent { renderer.game?.touchDown(lx, ly, radius) }
+                    postTouch(TOUCH_DOWN, lx, ly, radius)
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 val idx = e.findPointerIndex(dragPointerId)
                 if (idx >= 0) {
-                    val (lx, ly) = renderer.toLogical(e.getX(idx), e.getY(idx))
-                    queueEvent { renderer.game?.touchMove(lx, ly) }
+                    postTouch(TOUCH_MOVE,
+                        renderer.logicalX(e.getX(idx)), renderer.logicalY(e.getY(idx)))
                 }
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 if (e.getPointerId(e.actionIndex) == dragPointerId) {
-                    val (lx, ly) = renderer.toLogical(
-                        e.getX(e.actionIndex), e.getY(e.actionIndex))
-                    queueEvent { renderer.game?.touchUp(lx, ly) }
+                    postTouch(TOUCH_UP,
+                        renderer.logicalX(e.getX(e.actionIndex)),
+                        renderer.logicalY(e.getY(e.actionIndex)))
                     dragPointerId = -1
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (dragPointerId != -1) {
                     val idx = e.findPointerIndex(dragPointerId).coerceAtLeast(0)
-                    val (lx, ly) = renderer.toLogical(e.getX(idx), e.getY(idx))
-                    queueEvent { renderer.game?.touchUp(lx, ly) }
+                    postTouch(TOUCH_UP,
+                        renderer.logicalX(e.getX(idx)), renderer.logicalY(e.getY(idx)))
                 }
                 dragPointerId = -1
                 if (e.actionMasked == MotionEvent.ACTION_UP) performClick()

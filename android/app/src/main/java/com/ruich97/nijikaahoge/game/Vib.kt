@@ -2,6 +2,7 @@ package com.ruich97.nijikaahoge.game
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -23,6 +24,8 @@ class Vib(context: Context) {
     private val vibrator: Vibrator? = resolveVibrator(context)
 
     @Volatile private var released = false
+    @Volatile private var lastTickAt = 0L
+    @Volatile var enabled = true
 
     /** short tick — grabbing / bagging an ahoge */
     // 9 ms: settled here after on-device tuning on a linear-resonant watch motor
@@ -30,12 +33,23 @@ class Vib(context: Context) {
     // 6 ms came out a touch too light. LRA actuators reach full amplitude in
     // ~1 ms, so this is clearly felt there; an older eccentric-rotor phone may
     // want more.
-    fun tick() = oneShot(9L, 70)
+    fun tick() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastTickAt < TICK_MIN_INTERVAL_MS) return
+        lastTickAt = now
+        oneShot(9L, 70)
+    }
 
     /** longer buzz — score milestone reached */
     fun reward() = oneShot(55L, 150)
 
     private fun oneShot(ms: Long, amplitude: Int) {
+        if (vibrator == null || released || !enabled) return
+        // vibrate() is a binder call into the vibrator service; keep it off the GL thread
+        FxThread.handler.post { vibrateNow(ms, amplitude) }
+    }
+
+    private fun vibrateNow(ms: Long, amplitude: Int) {
         val v = vibrator ?: return
         if (released) return
         try {
@@ -56,6 +70,10 @@ class Vib(context: Context) {
     fun release() { released = true }
 
     private companion object {
+        // A burst of simultaneous bag contacts cannot produce distinguishable
+        // 9 ms ticks anyway; collapse it before it becomes a burst of binder IPC.
+        const val TICK_MIN_INTERVAL_MS = 200L
+
         fun resolveVibrator(context: Context): Vibrator? = try {
             if (Build.VERSION.SDK_INT >= 31) {
                 // Android 12 replaced getSystemService(VIBRATOR_SERVICE) with

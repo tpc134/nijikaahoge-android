@@ -98,10 +98,23 @@ class World(val data: GameData, val phys: Phys, val snd: Snd, val vib: Vib, val 
         if (drag != null && drag.size >= 2) o.dragEnabled = drag[1] != 0.0
         val sine = d.sine
         if (sine != null && sine.size >= 9 && sine[8] != 0.0) {
-            // [movement, wave, period, magnitude, magRand, periodOffset, periodRand, ?, active]
-            if (sine[0].toInt() == 1) {
-                o.sineBaseY = o.y
-                o.sine = SineState(sine[2].toFloat(), sine[3].toFloat())
+            // C3 sine property order (verified against c3runtime Sin.Instance):
+            // [movement, wave, period, periodRandom, periodOffset,
+            //  periodOffsetRandom, magnitude, magnitudeRandom, enabled]
+            // The randoms are rolled once at object creation: effective
+            // period = period + rnd*periodRandom, same for magnitude/offset.
+            // 涼/喜多 use [1,0,4,5,0,0,100,0,true]: vertical ±100px, period 4-9s.
+            val movement = sine[0].toInt()
+            val wave = sine[1].toInt()
+            val period = sine[2].toFloat() + rnd.nextFloat() * sine[3].toFloat()
+            val magnitude = sine[6].toFloat() + rnd.nextFloat() * sine[7].toFloat()
+            val phase0 = if (period != 0f) {
+                val off = sine[4].toFloat() + rnd.nextFloat() * sine[5].toFloat()
+                (off / period * Math.PI * 2).toFloat()
+            } else 0f
+            if (movement == 0) o.sineBaseX = o.x else o.sineBaseY = o.y
+            if (movement <= 1) {
+                o.sine = SineState(movement, wave, period, magnitude, phase0)
             }
         }
         if (d.font != null) {
@@ -145,9 +158,8 @@ class World(val data: GameData, val phys: Phys, val snd: Snd, val vib: Vib, val 
             // particles were emitted before angle set; re-orient their direction
             val rad = Math.toRadians(angleDeg.toDouble()).toFloat()
             val cone = Math.toRadians(e.p[1])
-            val rndv = java.util.Random()
             for (q in e.particles) {
-                q.angle = rad + ((rndv.nextFloat() - 0.5f) * cone).toFloat()
+                q.angle = rad + ((rnd.nextFloat() - 0.5f) * cone).toFloat()
             }
         }
     }
@@ -164,12 +176,17 @@ class World(val data: GameData, val phys: Phys, val snd: Snd, val vib: Vib, val 
 
     fun tick(dt: Float) {
         phys.step(dt)
+        FrameProbe.mark("phys")
         tweens.tick(dt)
         sched.tick(dt)
-        for (o in objs) {
+        FrameProbe.mark("sched")
+        var i = 0
+        while (i < objs.size) {
+            val o = objs[i++]
             o.updateAnim(dt)
             o.sine?.tick(dt, o)
         }
         parts.tick(dt)
+        FrameProbe.mark("anim")
     }
 }

@@ -19,7 +19,7 @@ renderer and audio in **Kotlin**, swaps physics to **jBox2D 2.2.1.1**, and draws
 
 | | |
 | --- | --- |
-| Version | 1.3 (versionCode 4) |
+| Version | 1.4 (versionCode 5) |
 | Package | `com.ruich97.nijikaahoge` |
 | Minimum OS | Android 5.0 / API 21 |
 | compile / target SDK | 35 / 35 |
@@ -119,6 +119,8 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
 | `game/Sys.kt` | Tweens and sequence scheduling |
 | `game/Parts.kt` | Particle emitters |
 | `game/Snd.kt` | SoundPool audio: preload plus on-demand decode |
+| `game/FxThread.kt` | Background dispatch thread for audio/vibration — the GL thread never blocks |
+| `game/FrameProbe.kt` | Frame timing probes and adb debug switches (development diagnostics) |
 | `game/Vib.kt` | Haptic feedback |
 | `gfx/SpriteBatch.kt` | Vertex batching, VBO orphaning |
 | `gfx/Textures.kt` | Texture and atlas loading |
@@ -155,6 +157,17 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
   Playback requests that collide with an in-flight decode now wait for the `onLoadComplete` callback
   instead of being silently dropped after a fixed retry window.
 
+- **Graphics pipeline reduction for watch-class low-power GPUs (v1.4)**: targeting Android watches
+  (OPPO Watch 3 / Snapdragon W5+ Gen 1, not Wear OS). After measurement-driven attribution: the
+  background sprite already covers the whole canvas, so the full-screen `glClear` is gone — only the
+  letterbox bars are cleared; the fully opaque background is drawn with alpha blending disabled
+  (blending is read-modify-write and nearly doubles bandwidth); all textures are pre-uploaded on the
+  first frame, removing mid-game upload spikes; audio decoding and vibration dispatch moved off the
+  GL thread; larger sprites are merged into a second atlas to cut texture binds. Measured during
+  continuous dragging: worst-frame render blocking dropped from 17.5 ms to ~3 ms, and the watch went
+  from ~55 fps to a steady 59–60 fps; in a 10-minute continuous play session the battery temperature
+  plateaued around 37 °C with roughly 19%/hour drain.
+
 ### Compatibility and fidelity
 
 - Sound effects moved from Opus/WebM to **AAC/M4A**: on some Android 6 ROMs, WebM/Opus decoding falls
@@ -175,12 +188,26 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
   big easter egg (entrance + fireworks). API 31+ uses
   `VibratorManager`; devices without a vibrator are silently skipped.
 
+- Slide-in/out tween fix: the original events re-issue the same tween every tick while their
+  conditions hold; the old implementation restarted it every time — re-capturing the start position
+  and zeroing the clock — so Ryo/Kita crept in with exponential decay and never quite arrived.
+  Re-issuing an identical in-flight tween no longer restarts it, matching the original 2 s outCubic slide.
+- Idle bobbing fix: Ryo/Kita sine bobbing restored to the original ±100 px amplitude with randomized
+  4–9 s periods (previously a near-static ±5 px by mistake).
+- Particle fade fix: Doritos shards, yen coins and other particles once again fade out smoothly over
+  their 1–3 s lifetimes as in the original; a missing premultiplied-alpha step meant opacity never
+  applied, so particles vanished abruptly at full brightness.
+- Entrance easing corrected to the original in/out Cubic curves (previously sine by mistake).
+
 ## Known limitations
 
 - A release APK built from this source is unsigned; no unified on-device benchmark across all models
   has been completed.
-- Dense, tightly stacked collisions can still drop frames; round-screen cropping, sustained heat and
-  power draw, and vendor audio implementations on older releases still need on-device acceptance.
+- Dense, tightly stacked collisions can still drop frames; round-screen cropping and vendor audio
+  implementations on older releases still need on-device acceptance.
+- Watch testing was done on a non-Wear-OS Android watch system (OPPO Watch 3, Chinese edition).
+  **Whether it runs correctly on Wear OS is unverified** — round-screen cropping, ambient-mode screen
+  timeouts, and the absence of a landscape concept all need on-device confirmation.
 - Game state survives rotation and a brief trip to the background only. If the process is reclaimed
   or you exit, the game restarts from the beginning — **there is no persistent save**.
 - No cap on ahoge count, no collectible removal, and no reduction of Box2D solver iterations.

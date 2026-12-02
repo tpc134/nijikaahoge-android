@@ -14,7 +14,8 @@ import java.nio.FloatBuffer
 class SpriteBatch {
     companion object {
         private const val VERT_STRIDE = 8 // pos2 uv2 color4
-        private const val MAX_QUADS = 1024
+        private const val MAX_QUADS = 256
+        private const val STREAM_BUFFERS = 64
 
         private const val VERT = """
 uniform mat4 u_mvp;
@@ -43,13 +44,15 @@ void main() {
     private var program = 0
     private var uMvp = 0
     private var uTex = 0
-    private var vbo = 0
+    private val vbos = IntArray(STREAM_BUFFERS)
+    private var streamVbo = 0
     private var ibo = 0
 
     private val verts = FloatArray(MAX_QUADS * 4 * VERT_STRIDE)
     private var vertCount = 0
     private var quadCount = 0
     private var curTex = -1
+    private var curOpaque = false
     private val mvp = FloatArray(16)
     private var vertexBuf: FloatBuffer? = null
     private var indexBuf: java.nio.ShortBuffer? = null
@@ -69,11 +72,14 @@ void main() {
         uMvp = GLES20.glGetUniformLocation(program, "u_mvp")
         uTex = GLES20.glGetUniformLocation(program, "u_tex")
 
-        val ids = IntArray(2)
-        GLES20.glGenBuffers(2, ids, 0)
-        vbo = ids[0]; ibo = ids[1]
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
-        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, verts.size * 4, null, GLES20.GL_DYNAMIC_DRAW)
+        val ids = IntArray(STREAM_BUFFERS + 1)
+        GLES20.glGenBuffers(ids.size, ids, 0)
+        for (i in 0 until STREAM_BUFFERS) {
+            vbos[i] = ids[i]
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbos[i])
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, verts.size * 4, null, GLES20.GL_DYNAMIC_DRAW)
+        }
+        ibo = ids[STREAM_BUFFERS]
 
         val idx = ShortArray(MAX_QUADS * 6)
         for (i in 0 until MAX_QUADS) {
@@ -102,18 +108,28 @@ void main() {
 
     fun begin(mvpMatrix: FloatArray) {
         System.arraycopy(mvpMatrix, 0, mvp, 0, 16)
-        vertCount = 0; quadCount = 0; curTex = -1
+        vertCount = 0; quadCount = 0; curTex = -1; curOpaque = false
         drawCalls = 0
         GLES20.glUseProgram(program)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glUniform1i(uTex, 0)
+        GLES20.glEnableVertexAttribArray(0)
+        GLES20.glEnableVertexAttribArray(1)
+        GLES20.glEnableVertexAttribArray(2)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, ibo)
     }
 
     /**
      * Draw a textured rect rotated about pivot (px,py).
      * (x,y,w,h) = unrotated rect, angle in radians (clockwise positive,
-     * Construct convention), mirrored reflects geometry about the pivot. r,g,b,a are 0..1,
-     * already premultiplied by caller if needed.
+     * Construct convention), mirrored reflects geometry about the pivot. r,g,b,a are 0..1.
+     * The pipeline blends premultiplied (GL_ONE, GL_ONE_MINUS_SRC_ALPHA) and
+     * the textures decode premultiplied, so rgb is scaled by a here: without
+     * this an alpha fade only lowers the alpha channel while rgb stays at
+     * full strength, and fading particles keep rendering bright until they pop.
      */
     fun quad(tex: Int, x: Float, y: Float, w: Float, h: Float,
              px: Float, py: Float, angle: Float, mirrored: Boolean,
@@ -125,9 +141,10 @@ void main() {
     fun quadUV(tex: Int, u0: Float, v0: Float, u1: Float, v1: Float,
                x: Float, y: Float, w: Float, h: Float,
                px: Float, py: Float, angle: Float, mirrored: Boolean,
-               r: Float, g: Float, b: Float, a: Float) {
-        if (tex != curTex) flush(); curTex = tex
-        if (quadCount >= MAX_QUADS) { flush(); curTex = tex }
+               r: Float, g: Float, b: Float, a: Float, opaque: Boolean = false) {
+        if (tex != curTex || opaque != curOpaque) flush()
+        curTex = tex; curOpaque = opaque
+        if (quadCount >= MAX_QUADS) { flush(); curTex = tex; curOpaque = opaque }
         val v = verts
         var o = quadCount * 4 * VERT_STRIDE
         val cos = kotlin.math.cos(angle)
@@ -147,41 +164,38 @@ void main() {
         quadCount++
     }
 
-    fun end() { flush() }
+    fun end() {
+        flush()
+        GLES20.glDisableVertexAttribArray(0)
+        GLES20.glDisableVertexAttribArray(1)
+        GLES20.glDisableVertexAttribArray(2)
+    }
 
     private fun flush() {
         if (quadCount == 0) return
+        if (curOpaque) GLES20.glDisable(GLES20.GL_BLEND) else GLES20.glEnable(GLES20.GL_BLEND)
         vertexBuf!!.position(0)
         vertexBuf!!.put(verts, 0, quadCount * 4 * VERT_STRIDE)
         vertexBuf!!.position(0)
 
-        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, curTex)
-        GLES20.glUniform1i(uTex, 0)
 
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
-        // Orphan the buffer before writing. Tilers (Mali especially) must
-        // implicitly sync when you overwrite storage a pending draw is still
-        // reading, which serialized every flush: ~10 GPU stalls per frame and
-        // 35 fps on Kirin 960 while far weaker parts ran at full rate. Handing
-        // the driver a fresh backing store (glBufferData with null) is the
-        // standard streaming pattern and removes that hazard.
-        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, verts.size * 4, null, GLES20.GL_DYNAMIC_DRAW)
-        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0,
-            quadCount * 4 * VERT_STRIDE * 4, vertexBuf)
-        GLES20.glEnableVertexAttribArray(0)
-        GLES20.glEnableVertexAttribArray(1)
-        GLES20.glEnableVertexAttribArray(2)
+        // Rotate through enough small streaming VBOs that a buffer is not
+        // rewritten until several frames after its previous draw. This avoids
+        // both hazards of the simpler extremes: overwriting one VBO makes the
+        // driver sync or ghost it, while orphaning on every texture switch
+        // makes the driver allocate a fresh backing store ~10 times per frame.
+        // 64 x 32 KiB = 2 MiB of persistent streaming buffers; at the usual
+        // 9-11 flushes per frame each storage is reused only every ~6 frames.
+        streamVbo = (streamVbo + 1) % STREAM_BUFFERS
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbos[streamVbo])
+        val byteCount = quadCount * 4 * VERT_STRIDE * 4
+        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, byteCount, vertexBuf)
         GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, VERT_STRIDE * 4, 0)
         GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, VERT_STRIDE * 4, 8)
         GLES20.glVertexAttribPointer(2, 4, GLES20.GL_FLOAT, false, VERT_STRIDE * 4, 16)
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, ibo)
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, quadCount * 6, GLES20.GL_UNSIGNED_SHORT, 0)
         drawCalls++
-        GLES20.glDisableVertexAttribArray(0)
-        GLES20.glDisableVertexAttribArray(1)
-        GLES20.glDisableVertexAttribArray(2)
         quadCount = 0
     }
 }

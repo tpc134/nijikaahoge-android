@@ -27,3 +27,6 @@ __pycache__/
 Thumbs.db
 desktop.ini
 hs_err_pid*
+
+# Local handover/perf notes - not for publication
+PERF_HANDOVER.md

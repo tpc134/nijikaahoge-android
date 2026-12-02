@@ -76,6 +76,16 @@ class MainActivity : Activity() {
                 override fun onReceive(c: Context?, i: Intent?) {
                     val cmd = i?.getStringExtra("cmd") ?: return
                     android.util.Log.i("Ahoge", "debug recv: $cmd")
+                    // halfres experiment: render into a half-size surface and let
+                    // the hardware compositor upscale for free (fill cost /4).
+                    if (cmd.startsWith("halfres")) {
+                        val on = !cmd.endsWith("=0")
+                        android.util.Log.i("Ahoge", "halfres -> $on")
+                        if (on) glView.holder.setFixedSize(
+                            (glView.width + 1) / 2, (glView.height + 1) / 2)
+                        else glView.holder.setSizeFromLayout()
+                        return
+                    }
                     glView.queueEvent { glView.renderer.game?.logic?.debug(cmd) }
                 }
             }

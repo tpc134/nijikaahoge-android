@@ -21,7 +21,6 @@ class Emitter(
     )
 
     val particles = ArrayList<P>()
-    private val rnd = Random()
     var dead = false
 
     private fun ro(v: Float) = (rnd.nextFloat() - 0.5f) * v
@@ -29,19 +28,36 @@ class Emitter(
     fun burst() {
         val rate = p[0].toInt()
         val cone = Math.toRadians(p[1])
+        particles.ensureCapacity(rate)
         for (i in 0 until rate) {
-            particles.add(
-                P(
-                    x + ro(p[8].toFloat()), y + ro(p[9].toFloat()),
-                    p[4].toFloat() + ro(p[10].toFloat()),
-                    angle + ro(cone.toFloat()).toFloat(),
-                    (p[6] / 100.0).toFloat(),
-                    p[5].toFloat() + ro(p[11].toFloat()),
-                    p[7].toFloat() + ro(p[12].toFloat()),
-                    0f, 0f
-                )
-            )
+            val q = if (pool.isEmpty()) P(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
+                    else pool.removeAt(pool.size - 1)
+            q.x = x + ro(p[8].toFloat()); q.y = y + ro(p[9].toFloat())
+            q.speed = p[4].toFloat() + ro(p[10].toFloat())
+            q.angle = angle + ro(cone.toFloat())
+            q.opacity = (p[6] / 100.0).toFloat()
+            q.size = p[5].toFloat() + ro(p[11].toFloat())
+            q.grow = p[7].toFloat() + ro(p[12].toFloat())
+            q.gs = 0f; q.age = 0f
+            particles.add(q)
         }
+    }
+
+    /** Return all particles to the shared pool (emitter is being dropped). */
+    fun recycle() {
+        pool.addAll(particles)
+        particles.clear()
+    }
+
+    companion object {
+        // Bursts happen on the GL thread only. A feed burst is 20-60 particles;
+        // reusing them keeps the feed frame free of allocation/GC pressure.
+        // The pool starts warm: in real play the first burst is exactly the feed
+        // the player is watching, so a cold pool there costs ~2 ms of allocation.
+        private val pool = ArrayList<P>(256).apply {
+            for (i in 0 until 256) add(P(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f))
+        }
+        internal val rnd = Random()
     }
 
     fun tick(dt: Float) {
@@ -49,9 +65,9 @@ class Emitter(
         val angR = Math.toRadians(p[15]).toFloat()
         val spdR = p[16].toFloat(); val opaR = (p[17] / 100.0).toFloat()
         val destroy = p[18].toInt(); val timeout = p[19].toFloat()
-        val it = particles.iterator()
-        while (it.hasNext()) {
-            val q = it.next()
+        var i = particles.size - 1
+        while (i >= 0) {
+            val q = particles[i]
             val dist = q.speed * dt
             q.x += cos(q.angle) * dist
             q.y += sin(q.angle) * dist + q.gs * dt
@@ -63,7 +79,14 @@ class Emitter(
             if (spdR != 0f) q.speed += ro(spdR * dt)
             if (opaR != 0f) q.opacity = (q.opacity + ro(opaR * dt)).coerceIn(0f, 1f)
             val alive = q.size >= 1 && if (destroy == 2) q.speed > 0 else q.age < timeout
-            if (!alive) it.remove()
+            if (!alive) {
+                // order does not matter for additive particle bursts: swap-remove
+                val last = particles.size - 1
+                if (i != last) particles[i] = particles[last]
+                particles.removeAt(last)
+                pool.add(q)
+            }
+            i--
         }
         if (particles.isEmpty()) dead = true
     }
@@ -89,13 +112,20 @@ class Parts {
     }
 
     fun tick(dt: Float) {
-        val it = emitters.iterator()
-        while (it.hasNext()) {
-            val e = it.next()
+        var i = emitters.size - 1
+        while (i >= 0) {
+            val e = emitters[i]
             e.tick(dt)
-            if (e.dead) it.remove()
+            if (e.dead) {
+                e.recycle()
+                emitters.removeAt(i)
+            }
+            i--
         }
     }
 
-    fun clear() = emitters.clear()
+    fun clear() {
+        for (e in emitters) e.recycle()
+        emitters.clear()
+    }
 }

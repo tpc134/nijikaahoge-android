@@ -20,7 +20,7 @@ import kotlin.math.abs
  * Angles map directly: C3 clockwise-positive in y-down space equals
  * Box2D's positive rotation direction.
  */
-class Phys {
+class Phys(private val approximateConcavePolygons: Boolean = false) {
     companion object {
         const val S = 0.02f // px -> m
         const val PX = 1f / S // m -> px
@@ -54,7 +54,45 @@ class Phys {
     }
 
     private val bodies = ArrayList<BodyRef>()
+    private val tmpVec2 = Vec2()
     var contactHandler: ((Obj, Obj) -> Unit)? = null
+    @Volatile var velocityIterations = 8
+    @Volatile var positionIterations = 3
+    var lastStepNanos = 0L
+        private set
+
+    fun awakeCount(): Int {
+        var count = 0
+        var i = 0
+        while (i < bodies.size) {
+            val b = bodies[i++].body
+            if (b.isActive && b.type == BodyType.DYNAMIC && b.isAwake) count++
+        }
+        return count
+    }
+
+    fun contactCount(): Int {
+        var count = 0
+        var c = world.contactList
+        while (c != null) {
+            count++
+            c = c.next
+        }
+        return count
+    }
+
+    fun fixtureCount(): Int {
+        var count = 0
+        var i = 0
+        while (i < bodies.size) {
+            var f = bodies[i++].body.fixtureList
+            while (f != null) {
+                count++
+                f = f.next
+            }
+        }
+        return count
+    }
 
     init {
         world.setContactListener(object : ContactListener {
@@ -151,6 +189,15 @@ class Phys {
                     shape.set(verts, verts.size)
                     fd.shape = shape
                     ref.body.createFixture(fd)
+                } else if (approximateConcavePolygons) {
+                    val hull = Triangulate.convexHull(poly)
+                    val verts = Array(hull.size / 2) { i ->
+                        Vec2(hull[i * 2] * w * S, hull[i * 2 + 1] * h * S)
+                    }
+                    val shape = PolygonShape()
+                    shape.set(verts, verts.size)
+                    fd.shape = shape
+                    ref.body.createFixture(fd)
                 } else {
                     val tris = obj.frame()!!.collisionTriangles
                     var i = 0
@@ -186,10 +233,11 @@ class Phys {
     }
 
     fun setEnabled(ref: BodyRef, on: Boolean) {
+        if (on && ref.dirty) rebuildFixtures(ref)
         ref.body.isActive = on
         if (on) {
-            ref.body.setTransform(Vec2(ref.obj.x * S, ref.obj.y * S), ref.obj.angle)
-            ref.body.setLinearVelocity(Vec2(0f, 0f))
+            ref.body.setTransform(tmpVec2.set(ref.obj.x * S, ref.obj.y * S), ref.obj.angle)
+            ref.body.setLinearVelocity(tmpVec2.set(0f, 0f))
             ref.body.angularVelocity = 0f
         }
     }
@@ -197,12 +245,12 @@ class Phys {
     fun setKinematic(ref: BodyRef, on: Boolean) {
         if (on) {
             ref.body.type = BodyType.KINEMATIC
-            ref.body.setLinearVelocity(Vec2(0f, 0f))
+            ref.body.setLinearVelocity(tmpVec2.set(0f, 0f))
             ref.body.angularVelocity = 0f
         } else {
-            ref.body.setTransform(Vec2(ref.obj.x * S, ref.obj.y * S), ref.obj.angle)
+            ref.body.setTransform(tmpVec2.set(ref.obj.x * S, ref.obj.y * S), ref.obj.angle)
             ref.body.type = BodyType.DYNAMIC
-            ref.body.setLinearVelocity(Vec2(0f, 0f))
+            ref.body.setLinearVelocity(tmpVec2.set(0f, 0f))
             ref.body.angularVelocity = 0f
         }
         ref.body.isAwake = true
@@ -211,22 +259,45 @@ class Phys {
     /** move a kinematic body toward (x,y) px with velocity so it sweeps */
     fun driveTo(ref: BodyRef, x: Float, y: Float, dt: Float) {
         val cur = ref.body.position
-        val vx = (x * S - cur.x) / dt
-        val vy = (y * S - cur.y) / dt
-        ref.body.setLinearVelocity(Vec2(vx, vy))
+        // Frame pacing on Wear can oscillate between a long frame and a very
+        // short catch-up frame. Dividing the same finger displacement by that
+        // short dt makes the kinematic body slam through contacts and the
+        // solver cost spikes on the next step. Cap the effective tracking rate;
+        // the visual object already follows the finger directly, so this only
+        // affects the collision proxy.
+        val safeDt = maxOf(dt, 1f / 120f)
+        var vx = (x * S - cur.x) / safeDt
+        var vy = (y * S - cur.y) / safeDt
+        val speedSq = vx * vx + vy * vy
+        val maxSpeed = 60f // 3000 logical px/s at the 0.02 m/px world scale
+        if (speedSq > maxSpeed * maxSpeed) {
+            val scale = maxSpeed / kotlin.math.sqrt(speedSq)
+            vx *= scale; vy *= scale
+        }
+        ref.body.setLinearVelocity(tmpVec2.set(vx, vy))
     }
 
     fun teleport(ref: BodyRef, x: Float, y: Float) {
-        ref.body.setTransform(Vec2(x * S, y * S), ref.obj.angle)
-        ref.body.setLinearVelocity(Vec2(0f, 0f))
+        ref.body.setTransform(tmpVec2.set(x * S, y * S), ref.obj.angle)
+        ref.body.setLinearVelocity(tmpVec2.set(0f, 0f))
         ref.body.angularVelocity = 0f
         ref.body.isAwake = true
     }
 
     fun step(dt: Float) {
-        for (ref in bodies) if (ref.dirty) rebuildFixtures(ref)
-        world.step(dt, 8, 3)
-        for (ref in bodies) {
+        val start = System.nanoTime()
+        // Inactive bodies do not collide or integrate, so fixture rebuilds for
+        // them can wait until setEnabled(true). In particular a newly grown
+        // ahoge is inactive while its 20 fps spawn animation is changing shape.
+        var bi = 0
+        while (bi < bodies.size) {
+            val ref = bodies[bi++]
+            if (ref.dirty && ref.body.isActive) rebuildFixtures(ref)
+        }
+        world.step(dt, velocityIterations, positionIterations)
+        bi = 0
+        while (bi < bodies.size) {
+            val ref = bodies[bi++]
             val b = ref.body
             val obj = ref.obj
             if (b.isActive && b.type == BodyType.DYNAMIC && obj.bodyDrives) {
@@ -235,6 +306,7 @@ class Phys {
                 obj.angle = b.angle
             }
         }
+        lastStepNanos = System.nanoTime() - start
     }
 }
 
@@ -322,6 +394,85 @@ object Triangulate {
         out.add(poly[ids[1] * 2]); out.add(poly[ids[1] * 2 + 1])
         out.add(poly[ids[2] * 2]); out.add(poly[ids[2] * 2 + 1])
         return out.toFloatArray()
+    }
+
+    /** convex hull as x,y pairs, at most Box2D's 8 vertices */
+    fun convexHull(poly: FloatArray): FloatArray {
+        if (poly.size < 6) return poly.copyOf()
+        val n = poly.size / 2
+        val raw = Array(n) { i -> floatArrayOf(poly[i * 2], poly[i * 2 + 1]) }
+        raw.sortWith { a, b ->
+            if (a[0] == b[0]) a[1].compareTo(b[1]) else a[0].compareTo(b[0])
+        }
+        val pts = ArrayList<FloatArray>()
+        for (p in raw) {
+            val last = pts.lastOrNull()
+            if (last == null || abs(last[0] - p[0]) > 0.000001f ||
+                abs(last[1] - p[1]) > 0.000001f) pts.add(p)
+        }
+        if (pts.size <= 3) return poly.copyOf()
+
+        fun cross(o: FloatArray, a: FloatArray, b: FloatArray) =
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        fun chain(input: List<FloatArray>): ArrayList<FloatArray> {
+            val out = ArrayList<FloatArray>()
+            for (p in input) {
+                while (out.size >= 2 && cross(out[out.size - 2], out[out.size - 1], p) <= 0f) {
+                    out.removeAt(out.size - 1)
+                }
+                out.add(p)
+            }
+            return out
+        }
+        val lower = chain(pts)
+        val upper = chain(pts.asReversed())
+        val hull = ArrayList<FloatArray>()
+        for (i in 0 until lower.size - 1) hull.add(lower[i])
+        for (i in 0 until upper.size - 1) hull.add(upper[i])
+        if (hull.size < 3) return poly.copyOf()
+
+        // Monotonic-chain output is CCW in ordinary x/y algebra. Keep the
+        // source polygon's winding because the Construct export mixes them and
+        // the existing convex path passes that winding through unchanged.
+        fun signedArea(values: List<FloatArray>): Float {
+            var area = 0f
+            for (i in values.indices) {
+                val a = values[i]; val b = values[(i + 1) % values.size]
+                area += a[0] * b[1] - b[0] * a[1]
+            }
+            return area
+        }
+        var inputArea = 0f
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            inputArea += poly[i * 2] * poly[j * 2 + 1] - poly[j * 2] * poly[i * 2 + 1]
+        }
+        if (inputArea * signedArea(hull) < 0f) hull.reverse()
+
+        // Box2D supports at most 8 vertices. Remove the vertices that add the
+        // least local triangle area; for the near-collinear hair silhouette the
+        // ninth point is visually and physically insignificant.
+        while (hull.size > 8) {
+            var remove = 0
+            var smallest = Float.MAX_VALUE
+            for (i in hull.indices) {
+                val a = hull[(i + hull.size - 1) % hull.size]
+                val b = hull[i]
+                val c = hull[(i + 1) % hull.size]
+                val area = abs(cross(a, b, c))
+                if (area < smallest) {
+                    smallest = area; remove = i
+                }
+            }
+            hull.removeAt(remove)
+        }
+
+        val out = FloatArray(hull.size * 2)
+        for (i in hull.indices) {
+            out[i * 2] = hull[i][0]
+            out[i * 2 + 1] = hull[i][1]
+        }
+        return out
     }
 
     private fun inTri(px: Float, py: Float, ax: Float, ay: Float,

@@ -39,8 +39,14 @@ class Logic(val w: World) {
     var dragDX = 0f; var dragDY = 0f
     val dragging: Obj? get() = dragObj
 
-    // pending physics contacts collected during world.step
-    private val pendingContacts = ArrayList<Pair<Obj, Obj>>()
+    // pending physics contacts collected during world.step; parallel lists avoid
+    // allocating a Pair for every collision while several debris hit the bag together
+    private val pendingContactA = ArrayList<Obj>()
+    private val pendingContactB = ArrayList<Obj>()
+
+    private companion object {
+        val MILESTONES = intArrayOf(10, 50, 100, 500, 1000, 5000)
+    }
 
     /** adb debug entry: +-separated k=v pairs */
     fun debug(cmd: String) {
@@ -72,6 +78,29 @@ class Logic(val w: World) {
                     val bagObj = b ?: continue
                     if (v == "ryo") ryo()?.let { feedRyoGoldenMax(bagObj, it) }
                     else kita()?.let { feedKitaGoldenMax(bagObj, it) }
+                }
+                // replay one feed burst without adb input noise; runs inside
+                // the next tick so it lands in the same place as a real feed
+                "feed" -> debugFeed = v
+                "physiter" -> {
+                    val vi = v.split(",")
+                    if (vi.size >= 2) {
+                        w.phys.velocityIterations = vi[0].toIntOrNull() ?: continue
+                        w.phys.positionIterations = vi[1].toIntOrNull() ?: continue
+                        android.util.Log.i("Ahoge", "physiter=${w.phys.velocityIterations},${w.phys.positionIterations}")
+                    }
+                }
+                "gpu" -> {
+                    FrameProbe.gpuProbeMode = v.toIntOrNull() ?: 0
+                    android.util.Log.i("Ahoge", "gpuProbeMode=${FrameProbe.gpuProbeMode}")
+                }
+                "snd" -> {
+                    w.snd.enabled = v != "0"
+                    android.util.Log.i("Ahoge", "snd enabled=${w.snd.enabled}")
+                }
+                "vib" -> {
+                    w.vib.enabled = v != "0"
+                    android.util.Log.i("Ahoge", "vib enabled=${w.vib.enabled}")
                 }
                 "s9timer" -> sprite9TimerS = v.toFloatOrNull() ?: continue
                 "s9dir" -> {
@@ -140,7 +169,7 @@ class Logic(val w: World) {
                     android.util.Log.i("Ahoge",
                         "STATE score=$score cnt=${b?.iv("數量")} bcnt=${b?.iv("B數量")} N=${b?.iv("N")} B=${b?.iv("B")} " +
                         "bagPos=${b?.x},${b?.y} frame=${b?.frameIndex} ryo=${ryo()?.x} kita=${kita()?.x} " +
-                        "font='${font()?.text}' s9t=$sprite9TimerS p3s=${w.allOf("p3").size} objs=${w.objs.size} " +
+                        "font='${font()?.text}' s9t=$sprite9TimerS p3s=${w.allOf("p3").size} objs=${w.objs.size} awake=${w.phys.awakeCount()} " +
                         "s5=${banknote()?.x},${banknote()?.y},awake=${banknote()?.body?.body?.isAwake} " +
                         "s9=${flyer()?.x},${flyer()?.y},f${flyer()?.frameIndex},mirror=${flyer()?.mirrored} gS=$groupS " +
                         "p3list=$p3info")
@@ -151,7 +180,8 @@ class Logic(val w: World) {
 
     fun init() {
         w.phys.contactHandler = { a, b ->
-            pendingContacts.add(Pair(a, b))
+            pendingContactA.add(a)
+            pendingContactB.add(b)
         }
         onLayoutStart()
     }
@@ -175,6 +205,10 @@ class Logic(val w: World) {
         val k = kita(); if (k != null) w.tweens.to(k, 1740f, 2f, 15)
         groupS = false
         sprite9TimerS = w.rand(20f, 50f)
+        // Prime the particle pipeline offscreen. In real play the first burst
+        // is exactly the feed the player is watching, and a cold burst there
+        // measured 2-4 ms of interpreted-code/class-init cost on the watch.
+        w.parts.spawn(w.data.types, w.particleProps, "粒子", -600f, -600f, 0f, 3)
         // 多力多滋2 attaches as child of 多力多滋
         bag2()?.let { child -> child.child = null; bag()?.child = child }
         // initial p3s: physics disabled (already inactive via props)
@@ -183,8 +217,10 @@ class Logic(val w: World) {
     // ================= input =================
     fun touchDown(x: Float, y: Float, headTouchRadius: Float = 0f) {
         // topmost draggable under point (walk objects in reverse draw order)
-        val candidates = objsDrawOrder().asReversed()
-        for (o in candidates) {
+        val candidates = objsDrawOrder()
+        var ci = candidates.size - 1
+        while (ci >= 0) {
+            val o = candidates[ci--]
             if (!o.dragEnabled || o.destroyed || !o.visible) continue
             if (o.containsPoint(x, y)) {
                 beginDrag(o, x, y)
@@ -194,7 +230,9 @@ class Logic(val w: World) {
         // Finger tolerance is a fallback; an exact hit on another item always wins.
         if (headTouchRadius <= 0f || x !in 0f..1280f || y !in 0f..1024f) return
         val padding = headTouchRadius.coerceAtMost(96f)
-        for (o in candidates) {
+        ci = candidates.size - 1
+        while (ci >= 0) {
+            val o = candidates[ci--]
             if (o.type.name != "p3" || !o.ivb("O") || !o.dragEnabled ||
                 o.destroyed || !o.visible) continue
             if (o.containsPointWithPadding(x, y, padding)) {
@@ -266,9 +304,13 @@ class Logic(val w: World) {
     fun tick(dt: Float) {
         // drive kinematic drag targets via physics step happens in World.tick;
         // here: apply pending contacts (bag collects ahoge)
-        if (pendingContacts.isNotEmpty()) {
-            val cs = pendingContacts.toList(); pendingContacts.clear()
-            for ((a, b) in cs) onContact(a, b)
+        if (pendingContactA.isNotEmpty()) {
+            var ci = 0
+            while (ci < pendingContactA.size) {
+                onContact(pendingContactA[ci], pendingContactB[ci])
+                ci++
+            }
+            pendingContactA.clear(); pendingContactB.clear()
         }
 
         val b = bag() ?: return
@@ -333,6 +375,16 @@ class Logic(val w: World) {
         }
 
         // ---- feeding ----
+        debugFeed?.let { v ->
+            debugFeed = null
+            when (v) {
+                "ryo" -> r?.let { feedRyoNormal(b, it) }
+                "ryolow" -> r?.let { feedRyoGoldenLow(b, it) }
+                "ryomid" -> r?.let { feedRyoGoldenMid(b, it) }
+                "kitalow" -> k?.let { feedKitaGoldenLow(b, it) }
+                "kitamid" -> k?.let { feedKitaGoldenMid(b, it) }
+            }
+        }
         feeding(b, r, k)
 
         // ---- flyer timer ----
@@ -365,7 +417,7 @@ class Logic(val w: World) {
         }
 
         // ---- score milestones ----
-        for (m in intArrayOf(10, 50, 100, 500, 1000, 5000)) {
+        for (m in MILESTONES) {
             if (score == m && !firedMilestones.contains(m)) {
                 firedMilestones.add(m)
                 milestone(m)
@@ -374,8 +426,9 @@ class Logic(val w: World) {
 
         // ---- offscreen p3 cleanup / respawn ----
         val ahoges = w.allOf("p3")
-        for (i in ahoges.size - 1 downTo 0) {
-            val o = ahoges[i]
+        var ai = ahoges.size - 1
+        while (ai >= 0) {
+            val o = ahoges[ai--]
             if (!o.isOnScreen(w.data.canvasW, w.data.canvasH)) {
                 if (o.ivb("O")) {
                     grow()
@@ -390,6 +443,7 @@ class Logic(val w: World) {
     }
 
     private var s5BanknoteBusy = false
+    private var debugFeed: String? = null
 
     private fun onContact(a: Obj, b: Obj) {
         val bagO = bag() ?: return
@@ -454,10 +508,12 @@ class Logic(val w: World) {
             b.bodyDrives = true
         }
         b.dragEnabled = false
+        FrameProbe.mark("reset.drag")
         b.setScale(0.8f)
         bag2()?.setScale(0.8f)
         b.x = 940f; b.y = -200f
         b.body?.let { w.phys.teleport(it, 940f, -200f) }
+        FrameProbe.mark("reset.bag")
         bag2()?.visible = true
         chou()
         b.ivars["數量"] = 0.0
@@ -482,20 +538,32 @@ class Logic(val w: World) {
     }
 
     private fun feedRyoNormal(b: Obj, r: Obj) {
+        FrameProbe.event = "feedRyoNormal"
+        FrameProbe.mark("feed.pre")
         r.setFrame(2)
         w.spawnParticles("粒子", r, 3)
+        FrameProbe.mark("feed.parts")
         w.snd.play(w.choose(1, 2, 2, 2, 2).toString(), false, -10f, w.rand(-50f, 50f))
+        FrameProbe.mark("feed.snd")
         feedReset(b)
+        FrameProbe.mark("feed.reset")
         feedTail(b, r)
+        FrameProbe.mark("feed.tail")
     }
 
     private fun feedRyoGoldenLow(b: Obj, r: Obj) {
+        FrameProbe.event = "feedRyoGoldenLow"
+        FrameProbe.mark("feed.pre")
         r.setFrame(3)
         b.ivars["N"] = 0.0
         w.spawnParticles("粒子2", r, 3)
+        FrameProbe.mark("feed.parts")
         w.snd.play("5", false, -15f, w.rand(-50f, 50f))
+        FrameProbe.mark("feed.snd")
         feedReset(b)
+        FrameProbe.mark("feed.reset")
         feedTail(b, r)
+        FrameProbe.mark("feed.tail")
     }
 
     private fun feedRyoGoldenMid(b: Obj, r: Obj) {

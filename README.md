@@ -19,7 +19,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | 1.3（versionCode 4） |
+| 版本 | 1.4（versionCode 5） |
 | 包名 | `com.ruich97.nijikaahoge` |
 | 最低系统 | Android 5.0 / API 21 |
 | 编译 / 目标 SDK | 35 / 35 |
@@ -109,6 +109,8 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
 | `game/Sys.kt` | Tween 与序列（Scheduler） |
 | `game/Parts.kt` | 粒子发射器 |
 | `game/Snd.kt` | SoundPool 音频：预载 + 按需解码 |
+| `game/FxThread.kt` | 音频 / 振动后台分发线程，GL 线程零阻塞 |
+| `game/FrameProbe.kt` | 帧计时探针与 adb 调试开关（开发诊断用）|
 | `game/Vib.kt` | 振动反馈 |
 | `gfx/SpriteBatch.kt` | 顶点批处理、VBO orphaning |
 | `gfx/Textures.kt` | 纹理与图集加载 |
@@ -139,6 +141,13 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
   共 6 个、4.52 秒。骁龙 210 恢复到 55 fps 的时间由 20 秒以上缩短到约 8~10 秒。
   撞上解码中的播放请求改为等 `onLoadComplete` 回调补播，不再按定时重试后静默丢弃。
 
+- **手表级低功耗 GPU 管线削减（v1.4）**：本轮目标是 Android 手表（OPPO Watch 3 / 骁龙 W5+ Gen 1，非 Wear OS）。
+  逐项测量归因后实施：背景图已完全覆盖画布，不再整屏 `glClear`、只擦 letterbox 黑边；全不透明的背景关闭
+  alpha 混合（混合是 read-modify-write，带宽近乎翻倍）；全部纹理在首帧预热上传，消除游戏中途的上传尖峰；
+  音频解码与振动调用移出 GL 渲染线程；较大精灵合并为第二张图集减少纹理绑定切换。
+  实测连续拖拽时最差帧的渲染阻塞从 17.5ms 降至约 3ms，手表由约 55fps 升到稳定 59~60fps；
+  连续游玩 10 分钟电池温度在约 37°C 趋稳，耗电约 19%/小时。
+
 ### 兼容性与还原度
 
 - 音效由 Opus/WebM 转为 **AAC/M4A**：Android 6 的某些 ROM 用自带 ffmpeg 插件解码 WebM/Opus，
@@ -154,10 +163,18 @@ adb shell am instrument -w com.ruich97.nijikaahoge.test/android.test.Instrumenta
 - 振动：抓住 / 收进袋子 **9ms** 短振，分数里程碑 **55ms** 长振，大隐藏入场与烟花各 **55ms**；API 31+ 走 `VibratorManager`，
   无马达设备静默跳过。
 
+- 滑入/滑出补间修复：原版事件在条件成立期间每帧重发同一补间，旧实现每次都重新捕获起点、清零计时，
+  凉/喜多因此以指数衰减蠕行入场、永远差一点到不了目标位置；现同参数重发不再重启，与原版 2 秒 outCubic 一致。
+- 待机浮动修复：凉/喜多的 sine 浮动恢复原版 ±100px 振幅与 4~9 秒随机周期（旧版误为 ±5px，几乎静止）。
+- 粒子渐隐修复：多力多滋碎片、日元等粒子恢复原版 1~3 秒平滑淡出；旧版预乘 alpha 链路缺失导致
+  不透明度不生效，粒子全程满亮度然后瞬间消失。
+- 出场缓动修正为原版的 in/out Cubic 贝塞尔曲线（旧版误用 sine）。
+
 ## 已知限制
 
 - 本仓库源码构建出的 release APK 为未签名；未做全部机型的统一真机基准。
-- 大量紧密堆叠的碰撞仍可能掉帧；圆屏裁切、长时间发热与功耗、低版本厂商音频实现仍需真机验收。
+- 大量紧密堆叠的碰撞仍可能掉帧；圆屏裁切、低版本厂商音频实现仍需真机验收。
+- 手表端测试在非 Wear OS 的 Android 手表系统（OPPO Watch 3 国行）上进行；**Wear OS 能否正常运行未做验证**——圆屏裁切、环境模式灭屏、无横屏概念等差异需要真机确认。
 - 游戏状态只在旋转与短暂切后台时保留；进程被系统回收或主动退出后从开局开始，**没有持久化存档**。
 - 未设置呆毛数量上限，未删除可收集物品，未降低 Box2D 求解迭代次数。
 
