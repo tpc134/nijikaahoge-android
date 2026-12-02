@@ -25,7 +25,7 @@
 | compile / target SDK | 35 / 35 |
 | グラフィックス | OpenGL ES 2.0 |
 | ネイティブライブラリ | なし —— armeabi-v7a と arm64-v8a 共通の単一 APK |
-| サイズ | release APK 約 2.36 MB |
+| サイズ | release APK 約 3.34 MB |
 | ツールチェーン | Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21 / JDK 17+ |
 
 ## 遊び方
@@ -42,19 +42,19 @@
 
 | 成果物 | サイズ | 説明 |
 | --- | ---: | --- |
-| `app-release_v1.3.apk` | 2.36 MB | release、署名済み。通常はこちらを使用 |
+| `app-release_v1.4.apk` | 3.34 MB | release、署名済み。通常はこちらを使用 |
 
 SHA-256:
 
 ```
-app-release_v1.3.apk  faaff65df57220cde715e99554fb933a181e9f73d4d7e441b87f953e04c5fe7b
+app-release_v1.4.apk  c8f76e2a7a2bd9a21a8c8e4b815d60b8a4b85214d396b91d6c47f5eb7150483f
 ```
 
 再ビルドすると APK の内容が変わるため、チェックサムは再計算が必要です。
 
 - **Android 5.0 / API 21 以上**、**OpenGL ES 2.0** 対応端末が必要です。
   ABI 専用のネイティブライブラリはなく、armeabi-v7a と arm64-v8a を同一 APK でカバーします。
-- パッケージ `com.ruich97.nijikaahoge`、バージョン 1.3（versionCode 4）、targetSdk 35。
+- パッケージ `com.ruich97.nijikaahoge`、バージョン 1.4（versionCode 5）、targetSdk 35。
   旧版 `com.nijika.ahoge` とはパッケージ名が異なるため、**旧版への上書きインストールはできません**。
   2 つのアプリとして併存します。
 - 本 APK は Android の**デバッグキーストア**（`~/.android/debug.keystore`、証明書 DN

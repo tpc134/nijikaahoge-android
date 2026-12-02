@@ -25,7 +25,7 @@
 | 编译 / 目标 SDK | 35 / 35 |
 | 图形 API | OpenGL ES 2.0 |
 | 原生库 | 无 —— 通用 APK，armeabi-v7a 与 arm64-v8a 共用一份 |
-| 体积 | release APK 约 2.36 MB |
+| 体积 | release APK 约 3.34 MB |
 | 构建链 | Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21 / JDK 17+ |
 
 ## 玩法
@@ -40,19 +40,19 @@
 
 | 产物 | 体积 | 说明 |
 | --- | ---: | --- |
-| `app-release_v1.3.apk` | 2.36 MB | release，已签名，安装用 |
+| `app-release_v1.4.apk` | 3.34 MB | release，已签名，安装用 |
 
 校验值（SHA-256）：
 
 ```
-app-release_v1.3.apk  faaff65df57220cde715e99554fb933a181e9f73d4d7e441b87f953e04c5fe7b
+app-release_v1.4.apk  c8f76e2a7a2bd9a21a8c8e4b815d60b8a4b85214d396b91d6c47f5eb7150483f
 ```
 
 重新构建后 APK 内容会变化，需重新计算校验值。
 
 - 需要 **Android 5.0 / API 21 及以上**、支持 **OpenGL ES 2.0** 的设备。
   没有 ABI 专用原生库，armeabi-v7a 与 arm64-v8a 通用同一份 APK。
-- 包名 `com.ruich97.nijikaahoge`，版本 1.3（versionCode 4），targetSdk 35。
+- 包名 `com.ruich97.nijikaahoge`，版本 1.4（versionCode 5），targetSdk 35。
   包名与旧版 `com.nijika.ahoge` 不同，因此**无法覆盖安装旧版**，会作为新应用并存。
 - 本 APK 使用 Android **调试密钥库**（`~/.android/debug.keystore`，证书 DN `C=US, O=Android, CN=Android Debug`，
   证书 SHA-256 `935262ff0e7873606d8e311646907cc83ae43249b08f762b966114b82ef3830c`）签名。

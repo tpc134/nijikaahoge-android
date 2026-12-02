@@ -25,7 +25,7 @@ renderer and audio in **Kotlin**, swaps physics to **jBox2D 2.2.1.1**, and draws
 | compile / target SDK | 35 / 35 |
 | Graphics | OpenGL ES 2.0 |
 | Native libs | None — one universal APK for armeabi-v7a and arm64-v8a |
-| Size | ~2.36 MB (release APK) |
+| Size | ~3.34 MB (release APK) |
 | Toolchain | Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21 / JDK 17+ |
 
 ## Gameplay
@@ -44,19 +44,19 @@ contains no APK).
 
 | Artifact | Size | Notes |
 | --- | ---: | --- |
-| `app-release_v1.3.apk` | 2.36 MB | release, signed — use this one |
+| `app-release_v1.4.apk` | 3.34 MB | release, signed — use this one |
 
 SHA-256:
 
 ```
-app-release_v1.3.apk  faaff65df57220cde715e99554fb933a181e9f73d4d7e441b87f953e04c5fe7b
+app-release_v1.4.apk  c8f76e2a7a2bd9a21a8c8e4b815d60b8a4b85214d396b91d6c47f5eb7150483f
 ```
 
 Rebuilding changes the APK contents, so the checksums must be recomputed.
 
 - Requires **Android 5.0 / API 21 or later** with **OpenGL ES 2.0**. There are no ABI-specific native
   libraries, so a single APK covers both armeabi-v7a and arm64-v8a.
-- Package `com.ruich97.nijikaahoge`, version 1.3 (versionCode 4), targetSdk 35. The package name
+- Package `com.ruich97.nijikaahoge`, version 1.4 (versionCode 5), targetSdk 35. The package name
   differs from the older `com.nijika.ahoge`, so this build **cannot be installed over the older
   release** — the two coexist as separate apps.
 - The APK is signed with the Android **debug keystore** (`~/.android/debug.keystore`, certificate DN
