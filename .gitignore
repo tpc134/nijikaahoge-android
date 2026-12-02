@@ -30,3 +30,10 @@ hs_err_pid*
 
 # Local handover/perf notes - not for publication
 PERF_HANDOVER.md
+
+# Local reference material (decoded original game) - not for publication
+weborig/
+ConstructDecomp/
+
+# Local diagnostic scripts with machine-specific paths - not for publication
+local-tools/
